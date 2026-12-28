@@ -1,0 +1,12 @@
+numpy==2.5.5
+pillow==13.0.0
+pillow-heif==1.9.0
+httpx==0.29.0
+uharfbuzz==0.57.0
+skia-python==144.1
+imageio-ffmpeg==0.8.2
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+librosa==1.1.0
+scipy==1.18.1
+pytest==9.2.0

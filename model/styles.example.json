@@ -1,0 +1,7 @@
+{
+  "trigger": "the exact words used in training. ",
+  "styles": {
+    "doodle": {"folder": "~/gan-model/loras/<name>/step-<number>", "strength": 1.2, "starts_with": "marker, "},
+    "poster": {"folder": "~/gan-model/loras/<name>/step-<number>", "strength": 1.0, "starts_with": "poster, "}
+  }
+}

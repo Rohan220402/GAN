@@ -1,0 +1,37 @@
+# Your own work and anything private stays on your machine
+/work/
+/references/
+.env
+model/styles.json
+model/sets/
+model/samples/
+*.safetensors
+*.ckpt
+*.pt
+*.npy
+*.npz
+
+# Pictures, video and sound are never part of this repository
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.gif
+*.mp4
+*.mov
+*.webm
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.ogg
+*.aac
+*.psd
+*.zip
+
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+.claude/settings.local.json
