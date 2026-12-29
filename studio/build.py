@@ -343,7 +343,8 @@ def _camera(kit, p, t):
         x, y, z, roll = [*(views[v] if isinstance(v, str) else v), 0][:4]
         way = 1 if j % 2 == 0 else -1
         run = np.clip((t - a) / p["fps"], -.3, 4)
-        return np.array([x, y, z * (1.03 + way * .07 * run + (0 if way > 0 else .08)), roll + way * (1.2 - .8 * run), way * (6 - 9 * run), 1.5 * way])
+        creep, sway = np.clip(1 - np.exp(-run), -.4, 1), np.cos(1.7 * run + .5)     # both have an end, so a long shot never drifts off the page
+        return np.array([x, y, z * (1.03 + way * .10 * creep + (0 if way > 0 else .09)), roll + way * (1.2 - 1.6 * creep), way * 7 * sway, 1.5 * way])
     now = shot(i, t)
     a, _, how = keys[i]
     if how == "whip" and i and t < a + 2:       # fastest right on the hit
@@ -358,9 +359,17 @@ def _camera(kit, p, t):
             now[4] = now[4] * (1 - open_) + 15 * here * open_
             now[5] += 4 * open_
             now[2] *= (1 - .17 * open_) * (1 + .20 * np.exp(-((t - b) / 2.2) ** 2))
+    for j, a in enumerate(p["land"].values()):  # every landing knocks the camera a little
+        if 0 <= a - 1 <= t < a + 12:
+            hit = np.exp(-max(t - a, 0) / 2.6) * (1 if t >= a else .5)
+            now[2] *= 1 + .035 * hit
+            now[3] += (.9 if j % 2 else -.9) * hit
+    begin = shot(0, 0) * [1, 1, .74, 1, 1, 1]
+    if t < 7:                                   # the first frames rush in, so the clip is moving when it is first seen
+        now = begin + (now - begin) * _out(t / 7)
     a, b = p["blow"]
     if t >= a:                                  # back to where the clip begins
-        now = now + (shot(0, 0) - now) * _swing((t - a) / (b - a))
+        now = now + (begin - now) * _swing((t - a) / (b - a))
     return now
 
 
