@@ -15,7 +15,8 @@ A kit is a folder with kit.json. Every position is a share of the page, from 0 t
             "scene"  true for the background: it sits behind everything
   views     {"face": [x, y, zoom], ...}; "all" is the whole page
   inset     [x, y, width, tilt] of the small photo print
-  title     {"text", "font", "at": [x, y], "width", "colour": [r, g, b]}, optional
+  title     {"text", "font", "at": [x, y], "width", "colour": [r, g, b]}, optional.
+            It shows on the whole page; "views": ["face"] adds close-ups that leave room for it
 """
 import json
 from functools import lru_cache
@@ -60,6 +61,18 @@ def _spread(hits, count, a, b, tick, shift):
         out.append(t)
         last = t
     return out
+
+
+def _cuts(hits, a, b, gap, beat, shift):
+    """The loudest hits, and where they leave more than 2.5 beats empty, the beat's own grid, so the picture never sits."""
+    out = _pick(hits, a, b, gap)
+    edges = [a, *out, b]
+    for x, y in zip(edges, edges[1:]):
+        while y - x > 2.5 * beat:
+            x = shift + round((x + 1.5 * beat - shift) / beat) * beat
+            if y - x > gap:
+                out.append(x)
+    return sorted(out)
 
 
 def _quiet(song, drop, beat):
@@ -115,7 +128,7 @@ def plan(kit, song, drop=None, seconds=20., fps=30):
         camera.append([f(built - .25 * beat), "all", "whip"])
 
     # 2. the print grows into the real photo, then hard cuts between paper and photo
-    photo, cuts = [], _pick(hits, built + .8 * beat, apart - .6 * beat, .75 * beat)
+    photo, cuts = [], _cuts(hits, built + .8 * beat, apart - .6 * beat, .75 * beat, beat, shift)
     back = cuts[0] if cuts else built + beat
     photo.append([f(built), f(back), "grow", "shrink"])
     turn = 0
@@ -143,7 +156,7 @@ def plan(kit, song, drop=None, seconds=20., fps=30):
         letters = [f(x) for x in _spread(hits, count, D + .5 * beat, D + .5 * beat + min(count * beat / 3, 6 * beat), beat / 4, shift)]
         t = letters[-1] / fps + .6 * beat
     last = min(snap(length - 1.25 * beat), length - .55)
-    late = _pick(hits, t, last - .3, .9 * beat)
+    late = _cuts(hits, t, last - .3, .9 * beat, beat, shift)
     if len(late) > 2:
         photo.append([f(late[0]), f(late[1]), "wipe", "wipe"])
         swap([x for x in late[2:] if x < last - .3], last)
@@ -440,10 +453,12 @@ def _draw(k, p, t, w, h):
             img = real * m + img * (1 - m) if edge[1] > 0 else img * m + real * (1 - m)
             line = np.clip(w / 300 + 1 - np.abs(at), 0, 1)[..., None].astype(np.float32)
             img = img * (1 - line) + 250 * line
-    for q, land in zip(k["letters"], p["letters"]):     # the title stays through the photo swaps
+    page, view = _matrix([.5, .5, 1.], W, H, w, h), max((c for c in p["camera"] if c[0] <= t), key=lambda c: c[0], default=p["camera"][0])[1]
+    room = view in ["all", *(kit.get("title") or {}).get("views", [])]
+    for q, land in zip(k["letters"] if room else [], p["letters"]):     # the title stays put while the pictures swap
         m = _move(q, p, t, W, H, land, False)
         if m is not None:
-            _lay(img, q | {"scale": W / 720}, cam, m)
+            _lay(img, q | {"scale": W / 720}, page, m)
     if not full:
         _print(img, k["photo"], box, border, tilt)
     return img
@@ -459,13 +474,13 @@ def _busy(p, t):
 
 
 def frame(folder, p, n, w=1080, h=1920):
-    """One finished frame. Fast moves are the average of eight moments, as a real shutter would see them."""
+    """One finished frame. Fast moves are the average of 24 moments, as a real shutter would see them."""
     k = load(str(folder))
     if _busy(p, n):
         # never look across a cut: the frame a hit lands on stays sharp
         jumps = [c[0] for c in p["camera"] if c[2] == "cut"] + [x for q in p["photo"] for x in q[:2]] + list(p["land"].values()) + p["letters"]
         stop = min([1.] + [j - n for j in jumps if 0 < j - n < 1])
-        img = np.mean([_draw(k, p, n + stop * .8 * i / 8, w, h) for i in range(8)], 0)
+        img = np.mean([_draw(k, p, n + stop * .8 * i / 24, w, h) for i in range(24)], 0)
     else:
         img = _draw(k, p, n, w, h)
     return film.grain(np.clip(img, 0, 255), n, 2.5)
