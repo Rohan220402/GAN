@@ -224,3 +224,16 @@ def test_a_miscounted_tempo_is_put_right_but_a_good_one_is_left_alone():
     assert np.abs((beats + gap / 4) % (gap / 2) - gap / 4).max() < .04
     for good in (154., 77.):
         assert songs.right_count(good, beats, found)[0] == good
+
+
+def test_a_shadow_part_never_takes_a_beat_and_leaves_while_the_parts_are_apart(kit):
+    folder, k = kit
+    s = fake_song(120, 30, 1)
+    before = build.plan(k, s)["land"]
+    k["parts"].append({"name": "shade", "shape": k["parts"][0]["shape"], "scene": True, "shadow": True})
+    (folder / "kit.json").write_text(json.dumps(k), "utf-8")
+    p = build.plan(k, s)
+    assert p["land"] == before | {"shade": max(before.values())}
+    piece = next(x for x in build.load(folder)["pieces"] if x["name"] == "shade")
+    at = lambda t: build._move(piece, p, t, 180, 320, p["land"]["shade"], False)
+    assert at(p["land"]["shade"] - 1) is None and at(p["apart"][0][0]) is None and at(p["apart"][0][1] + 5) is not None

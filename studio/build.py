@@ -13,7 +13,9 @@ A kit is a folder with kit.json. Every position is a share of the page, from 0 t
             "from"   left, right, top or bottom: the side it flies in from
             "view"   which view the camera goes to when it arrives
             "scene"  true for the background: it sits behind everything
+            "shadow" true for the figure's shadow on the ground: comes with the last part, gone while the parts are apart
   views     {"face": [x, y, zoom], ...}; "all" is the whole page
+  swap_views  which of them the cuts to the photo use, in order; optional
   inset     [x, y, width, tilt] of the small photo print
   title     {"text", "font", "at": [x, y], "width", "colour": [r, g, b]}, optional.
             It shows on the whole page; "views": ["face"] adds close-ups that leave room for it
@@ -111,19 +113,21 @@ def plan(kit, song, drop=None, seconds=20., fps=30):
     f = lambda t: int(round(t * fps))
 
     parts, views = kit["parts"], kit["views"]
-    close = [v for v in views if v != "all"] or ["all"]
+    close = kit.get("swap_views") or [v for v in views if v != "all"] or ["all"]        # the framings used for the cuts
     apart = D - _quiet(song, D, beat)
     swaps = 5 if D > 7 else 3                                   # beats of photo swaps between the build and the drop
     built = snap(apart - swaps * beat)
 
     # 1. the build: the first part is there from frame one, the rest land one by one
     land = {parts[0]["name"]: -99}
-    when = _spread(hits, len(parts) - 1, .3 * beat, built - .5 * beat, beat / 4, shift)
+    moving = [p for p in parts[1:] if not p.get("shadow")]
+    when = _spread(hits, len(moving), .3 * beat, built - .5 * beat, beat / 4, shift)
     camera = [[0, parts[0].get("view", "all"), "cut"]]
-    for p, t in zip(parts[1:], when):
+    for p, t in zip(moving, when):
         land[p["name"]] = f(t)
         if p.get("view", camera[-1][1]) != camera[-1][1]:
             camera.append([f(t), p["view"], "whip"])
+    land.update({p["name"]: max(land.values()) for p in parts if p.get("shadow")})
     if camera[-1][1] != "all":
         camera.append([f(built - .25 * beat), "all", "whip"])
 
@@ -273,7 +277,7 @@ def load(folder):
         src = fit(_read(folder / p["image"])) if p.get("image") else page
         a = fit(_read(folder / p["mask"]))[..., 0].astype(np.float32) / 255 if p.get("mask") else shape(p["shape"], H, W)
         a = cv2.GaussianBlur(a, (0, 0), .7)
-        pieces.append(_piece(src, a, p["name"], i - (1000 if p.get("scene") else 0), p.get("from", ("top", "left", "right")[i % 3])))
+        pieces.append(_piece(src, a, p["name"], i - (1000 if p.get("scene") else 0), p.get("from", ("top", "left", "right")[i % 3])) | {"shadow": bool(p.get("shadow"))})
     title = kit.get("title")
     signs = []
     if title:
@@ -334,6 +338,8 @@ def _move(piece, p, t, W, H, landed, first):
     """How far a part is from its place (x, y, turn) and how high it floats. None while it isn't in the picture."""
     seed = sum(map(ord, piece["name"]))
     dx, dy = SIDES[piece["side"]]
+    if piece.get("shadow") and (t < landed or t >= p["blow"][0] or any(a <= t < b for a, b in p["apart"])):
+        return None
     a, b = p["blow"]
     if t >= a and not first:
         u = np.clip((t - a) / (b - a), 0, 1) ** 1.6
@@ -354,7 +360,7 @@ def _move(piece, p, t, W, H, landed, first):
             u *= np.clip((b - t) / 3, 0, 1) ** .7
             k = .35 if piece["z"] < -500 else 1.
             vx, vy = piece["mid"][0] - W / 2, piece["mid"][1] - H * .55
-            return vx * .34 * u * k, vy * .26 * u * k, ((seed * 7) % 17 - 8) * u * k, .8 * u
+            return vx * .5 * u * k, vy * .32 * u * k, ((seed * 7) % 17 - 8) * u * k, .8 * u
     return 0., 0., 0., 0.
 
 

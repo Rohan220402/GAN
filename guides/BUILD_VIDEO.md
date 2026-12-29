@@ -1,6 +1,6 @@
 # The built-from-pieces video
 
-A real photo is remade as folded paper. The paper person is put together piece by piece, swaps with the real photo on the beat, gets pulled apart, snaps back, and the clip loops. Learnt by measuring seven finished clips frame by frame.
+A real photo is remade as folded paper. The paper person is put together piece by piece, swaps with the real photo on the beat, gets pulled apart, snaps back, and the clip loops. Learnt by measuring seven finished clips frame by frame, then making one.
 
 **Use it when** the photo has things worth building: hair, layers of clothes, jewellery, a watch, shoes, a cap. A plain headshot has too few pieces. **It is a craft showpiece, not an idea:** it works for anyone, so it never replaces a poster with a concept.
 
@@ -33,8 +33,13 @@ So: **cuts and the snap back carry the sync. The build is a steady patter, not o
 
 ## Make one
 1. **Song first.** `art.py song song.mp3`. Choose the drop. A person's choice beats the tool's.
-2. **Photo.** Crop to 9:16. Sharp, whole outfit or a rich close-up.
-3. **Paper version.** Needs an image model that can edit a photo: `art.py edit photo.png "Rebuild everything in this photo out of folded paper and card, like a detailed low-poly paper model, with visible facets, creases and paper grain, warm directional light. Same person, same face, same pose, same clothes and colours, same camera angle." paper.png`. Try four seeds. Reject any that changes the face, skin tone, hair colour or number of fingers. Then ask for the empty scene without the person, and that scene as a paper diorama. Code alone can't do this look: triangles drawn over a photo look like a filter.
+2. **Photo.** Crop to 9:16, at least 800 pixels wide after the crop. Bright, colourful, whole outfit. Black clothes on a dark stage give nothing to fold.
+3. **Paper version, in close-ups.** One picture of the whole photo comes out small and still looks like a photo. Cut the photo into overlapping tiles instead (head, each hand, chest, arms, legs, feet) and have the image model redraw each at about one megapixel. What worked: "Turn this into a low-poly origami sculpture. Every surface becomes flat triangular facets of folded coloured card, each facet one plain flat colour with its own light or shade, sharp straight creases, thin pale cut edges, fine paper grain. No cloth texture, no skin texture, nothing smooth or rounded. Keep exactly the same layout, framing, pose, shapes and colours", then one line on what is in the tile. Two or three seeds each. Clothes that still look like cloth: feed the model a paper version of the whole figure instead of the photo. Count the fingers in every result. Do the empty background the same way: sky, left, right, floor.
+   - **Lay each tile on the photo and nudge its outlines onto the photo's** (optical flow on edges, heavily smoothed). Then a cut from paper to photo doesn't jump.
+   - **Bring colours back to the photo, part by part:** skin, cloth and black each on their own. The model lightens dark skin nearly every time, so measure it against the photo; don't trust your eye.
+   - Give the figure a contact shadow on the paper ground, as its own part marked `"shadow"`. Baked into the ground, it stays behind as a smudge when the pieces fly apart.
+   - Anything that lands on top later (bracelet, rings, hair) needs clean skin or cloth painted under it, or a hole shows until it arrives.
+   - Code alone can't do this look: triangles drawn over a photo look like a filter.
 4. **Cut it into 15 to 40 pieces** by drawing shapes round real folds and seams. Write them in `kit.json`; the fields are explained at the top of `studio/build.py`.
 5. `art.py build kit/` checks the kit. Look at the sheet: pink means a hole, and the pulled-apart view shows every bad edge.
 6. `art.py build kit/ song.mp3 out.mp4 --drop 56.1`. The timing is saved as `kit/plan.json`. Change it by hand where you want something better, then run it again.
