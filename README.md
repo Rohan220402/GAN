@@ -60,6 +60,8 @@ Everything it makes goes into `work/`, which is never uploaded.
 | `art.py review poster.png` | Measurements and a sheet to look at |
 | `art.py song song.mp3` | Tempo, hits and likely drops |
 | `art.py clip video.mp4` | Loop, flashes, sync |
+| `art.py study video.mp4` | How a finished video is cut and synced, next to what chance would give |
+| `art.py build kit/ song.mp3 out.mp4` | A picture put together from flat parts, timed by that song. For previews, see `guides/BUILD_VIDEO.md` |
 | `art.py sound clip.mp4 song.mp3 out.mp4 --start 41.2` | Puts the song under a clip |
 | `art.py draw`, `art.py edit` | The image model |
 | `art.py safe` | Looks for private things before you push |
@@ -71,6 +73,7 @@ Run them with the Python in `.venv`.
 | | |
 |---|---|
 | Posters, videos, evaluation | Works after installing. The first cut-out downloads a 224 MB model. |
+| Built-from-pieces videos | The cutting and timing work after installing. The folded-paper picture itself needs the image model below, or one you bring. |
 | Plain image model | Needs Windows, an NVIDIA card with about 6 GB, and a 27 GB download. See [`guides/MODEL.md`](guides/MODEL.md). |
 | Our own `doodle` and `poster` drawing styles | **Not included.** The trained files and the pictures behind them are private. You can train your own or add yours. |
 | Example posters and videos | Not included, on purpose. |

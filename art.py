@@ -9,6 +9,8 @@
     python art.py review poster.png              measure a finished poster and make a sheet to look at
     python art.py song song.mp3                  tempo, kicks, snares and the likely drops
     python art.py clip video.mp4                 loop, flashes, and whether moves land on the hits
+    python art.py study video.mp4                 how someone else's video is cut and synced
+    python art.py build kit/ song.mp3 out.mp4    a picture put together from parts, timed by this song
     python art.py sound clip.mp4 song.mp3 --start 41.2 out.mp4
     python art.py draw "prompt" out.png          scenes from the image model, if its server is running
     python art.py edit photo.png "order" out.png
@@ -120,6 +122,33 @@ def clip(a):
     show(film.measure(a.video, hits, sheet, a.poster) | {"sheet": sheet})
 
 
+def study(a):
+    from studio import study as S
+    show(S.study(a.video, a.sheet or str(Path(a.video).with_suffix("")) + ".study.jpg"))
+
+
+def build(a):
+    """Without out.mp4 it only checks the kit. A plan.json in the kit is used if it exists, so it can be edited by hand."""
+    from studio import build as B, film, songs
+    kit = Path(a.kit)
+    show(B.check(kit, kit / "parts.review.jpg"))
+    if not a.out:
+        return
+    saved = kit / "plan.json"
+    if saved.exists() and not a.new_plan:
+        plan = json.loads(saved.read_text("utf-8"))
+        print(f"using {saved}; add --new-plan to time it again")
+    else:
+        plan = B.plan(json.loads((kit / "kit.json").read_text("utf-8")), songs.read(a.song), a.drop, a.seconds)
+        saved.write_text(json.dumps(plan, indent=1), "utf-8")
+    silent = Path(a.out).with_suffix(".silent.mp4")
+    film.render(B.Shot(kit, plan, a.width, a.width * 16 // 9 // 2 * 2), plan["frames"], silent, plan["fps"], workers=a.workers)
+    film.add_sound(silent, a.song, plan["start"], a.out)
+    silent.unlink()
+    sheet = str(Path(a.out).with_suffix("")) + ".review.jpg"
+    show(film.measure(a.out, B.moments(plan), sheet) | {"song_from": plan["start"], "sheet": sheet})
+
+
 def sound(a):
     from studio import film
     film.add_sound(a.clip, a.song, a.start, a.out)
@@ -217,6 +246,9 @@ def main():
     add(review, f("poster"), f("--refs", nargs="*"), f("--sheet"))
     add(song, f("song"), f("--out"))
     add(clip, f("video"), f("--poster"), f("--hits", help="seconds in the clip, such as 7.1,9.35"))
+    add(study, f("video"), f("--sheet"))
+    add(build, f("kit"), f("song", nargs="?"), f("out", nargs="?"), f("--drop", type=float, help="second in the song"),
+        f("--seconds", type=float, default=20.0), f("--width", type=int, default=1080), f("--workers", type=int, default=4), f("--new-plan", action="store_true"))
     add(sound, f("clip"), f("song"), f("out"), f("--start", type=float, default=0.0))
     add(draw, f("prompt"), f("out"), f("--refs", nargs="*"), f("--width", type=int, default=896), f("--height", type=int, default=1120), *style)
     add(edit, f("photo"), f("order"), f("out"), *style)
