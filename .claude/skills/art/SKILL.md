@@ -17,7 +17,7 @@ Run the tools with `<root>/.venv/bin/python <root>/art.py` (Windows: `<root>\.ve
 |---|---|---|
 | A poster or cover, or only gave a name | `guides/POSTERS.md`, `guides/LETTERING.md` | Three roughs, then one finished poster |
 | A video, loop or visualizer | `guides/VIDEOS.md` | One finished clip |
-| A photo built from paper pieces, "like those papercraft reels" | `guides/BUILD_VIDEO.md`, then `guides/VIDEOS.md` | One finished clip |
+| A photo built from paper pieces, "like those papercraft reels" | `guides/BUILD_VIDEO.md`, then `guides/VIDEOS.md` | Paper picture, head test, figure, preview, clip. A yes before each next step |
 | To learn how someone's video is made | `guides/BUILD_VIDEO.md`, last lines | Measured facts, with guesses marked as guesses |
 | An evaluation, feedback, "is this good" | `guides/REVIEW.md` | A verdict with the biggest problem first |
 | A drawn character, scene or background | `guides/MODEL.md` | A picture, if the image model is set up |

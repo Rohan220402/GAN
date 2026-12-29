@@ -61,7 +61,7 @@ Everything it makes goes into `work/`, which is never uploaded.
 | `art.py song song.mp3` | Tempo, hits and likely drops |
 | `art.py clip video.mp4` | Loop, flashes, sync |
 | `art.py study video.mp4` | How a finished video is cut and synced, next to what chance would give |
-| `art.py build kit/ song.mp3 out.mp4` | A picture put together from parts, timed by that song |
+| `art.py build kit/ song.mp3 out.mp4` | A picture put together from flat parts, timed by that song. For previews, see `guides/BUILD_VIDEO.md` |
 | `art.py sound clip.mp4 song.mp3 out.mp4 --start 41.2` | Puts the song under a clip |
 | `art.py draw`, `art.py edit` | The image model |
 | `art.py safe` | Looks for private things before you push |
