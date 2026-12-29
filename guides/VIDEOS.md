@@ -15,6 +15,8 @@
 
 **No song.** A street loop with real recorded sounds, each tied to something on screen and placed on its exact frame. Something that passes the lens can hide the restart.
 
+**Built from pieces.** A photo remade as folded paper, put together part by part, swapping with the real photo on the beat. It has its own guide: `guides/BUILD_VIDEO.md`. There the rules above on spinning, flying parts and one place don't apply; everything on song, sync, flashes and the first frame does.
+
 For all: **the first frame is the thumbnail.** It has to work as a still, with the artist recognisable.
 
 ## Song

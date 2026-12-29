@@ -121,6 +121,34 @@ def steady_tempo(tempo, found, window=40):
     return float(tries[total.argmax()])
 
 
+def right_count(tempo, beats, found, window=40):
+    """The beat tracker sometimes counts a tempo the drums don't play, such as 106 in a song at 154.
+    Every tempo from 80 to 180 is held against the hits. The tracker is overruled only when another one,
+    that is not just half or double, fits clearly better. The beats are then laid out again."""
+    times, sizes = (np.array([h[k] for h in found]) for k in ("time", "weight"))
+    if len(times) < 40:
+        return tempo, beats
+    tries = np.arange(80, 180, .1)
+
+    def fit(bpm):
+        total = np.zeros(len(bpm))
+        for first in np.arange(0, max(times[-1] - window / 2, 1), window / 2):
+            here = (times >= first) & (times < first + window)
+            if here.sum() >= 12:
+                for part in (1, 2, 4):
+                    total += np.abs(np.exp(2j * np.pi * np.outer(bpm / 60 * part, times[here] - first)) @ sizes[here])
+        return total
+    score = fit(tries)
+    best = float(tries[score.argmax()])
+    known = [tempo * x for x in (.5, 1, 2) if 80 <= tempo * x <= 180] or [tempo]
+    if any(abs(best / k - 1) < .04 for k in known) or score.max() < 1.25 * max(fit(np.array([k + d for k in known for d in np.arange(-1, 1, .1)]))):
+        return tempo, beats
+    best = steady_tempo(best, found)
+    gap = 60 / best
+    shift = np.angle((np.exp(2j * np.pi * times / gap) * sizes).sum()) / (2 * np.pi) * gap % gap
+    return best, np.arange(shift, times[-1], gap)
+
+
 def find_drops(env, found, beats, tempo):
     """Every heavy hit scored by how much bigger the song is after it than before it."""
     frame = RATE / HOP
@@ -159,7 +187,7 @@ def read(path):
     env = envelopes(sound)
     tempo, beats = beat_grid(sound)
     found = hits(sound, env)
-    tempo = steady_tempo(tempo, found)
+    tempo, beats = right_count(steady_tempo(tempo, found), beats, found)
     step = int(.5 * RATE / HOP)
     curve = {n: [round(float(np.sqrt((env[n][i:i + step] ** 2).mean())), 4) for i in range(0, len(env[n]), step)]
              for n in ("low", "all")}
