@@ -33,6 +33,17 @@ So: **cuts and the snap back carry the sync. The build is a steady patter, not o
 
 **Never copy times from another clip.** Every song gives its own: `art.py build` reads this song's tempo, hits and drop, and places everything from those.
 
+## How the best ones are modelled
+Seen in a maker's own Blender file. `studio/build.py` does not do this yet, it still moves flat cards.
+- **Never model the person.** Lay the finished paper picture on about 40 separate pieces. The picture carries the likeness, the pieces carry the 3D.
+- A piece is its outline joined across by long triangles, bent a little, with real thickness and a bright cut edge. A face needs about 30 points. No full head: a shallow shell.
+- Nose, brows, beard and each clump of hair are pieces of their own, at their own distance, grouped under one head that can tilt.
+- Everything hidden is whole underneath.
+- In place, a piece shows the picture with its painted light. In the air it is lit by the real lamp and throws a shadow. Blend the two as it lands.
+- Wall and floor bend into each other, torn into a few big pieces.
+- Finished shots stay near the front. Movement comes from the pieces, the tilt of the head and the zoom, not from circling round.
+- **Show the head alone first.** If that fails, nothing else will save it.
+
 ## Make one
 1. **Song first.** `art.py song song.mp3`. Choose the drop. A person's choice beats the tool's.
 2. **Photo.** Crop to 9:16, at least 800 pixels wide after the crop. Bright, colourful, whole outfit. Black clothes on a dark stage give nothing to fold.
