@@ -237,3 +237,28 @@ def test_a_shadow_part_never_takes_a_beat_and_leaves_while_the_parts_are_apart(k
     piece = next(x for x in build.load(folder)["pieces"] if x["name"] == "shade")
     at = lambda t: build._move(piece, p, t, 180, 320, p["land"]["shade"], False)
     assert at(p["land"]["shade"] - 1) is None and at(p["apart"][0][0]) is None and at(p["apart"][0][1] + 5) is not None
+
+
+def test_near_parts_slide_past_far_ones_when_the_camera_swings_but_not_from_straight_ahead(kit):
+    folder, k = kit
+    pieces = build.load(folder)["pieces"]
+    far, near = min(pieces, key=lambda q: q["z"]), max(pieces, key=lambda q: q["z"])
+    still = (0., 0., 0., np.zeros(3))
+    def spot(q, yaw):
+        see = build._lens(np.array([.5, .5, 1., 0, yaw, 0]), 360, 640, 360, 640)
+        return see(build._corners(q, still, 360, 640)).mean(0)
+    for q in (far, near):
+        assert np.abs(spot(q, 0) - q["corners"].mean(0)).max() < .5
+    slide = lambda q: spot(q, 8)[0] - spot(q, 0)[0]
+    assert abs(slide(near) - slide(far)) > 10
+
+
+def test_an_object_with_its_own_background_lands_where_the_kit_says(kit):
+    folder, k = kit
+    thing = np.zeros((50, 100, 4), np.uint8)
+    thing[10:40, 20:80] = 255
+    cv2.imwrite(str(folder / "thing.png"), thing)
+    k["parts"].append({"name": "thing", "image": "thing.png", "at": [.5, .25], "width": .5})
+    (folder / "kit.json").write_text(json.dumps(k), "utf-8")
+    q = next(q for q in build.load(folder)["pieces"] if q["name"] == "thing")
+    assert np.abs(np.array(q["mid"]) - (180, 160)).max() < 2 and q["z"] == max(p["z"] for p in build.load(folder)["pieces"])

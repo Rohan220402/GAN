@@ -1,23 +1,28 @@
 """The "built from pieces" video: a picture is put together part by part, swaps with the real photo, is pulled
 apart and snaps back. guides/BUILD_VIDEO.md says when and how.
 
-plan() works out every time from the song it is given, so a new song gives a new cut. film() draws it.
+plan() works out every time from the song it is given, so a new song gives a new cut. frame() draws it.
+
+The parts are flat cards standing at different distances from a camera that is always moving, so they slide past
+each other. That only works with WHOLE objects: the shirt goes on under the jacket, the face is complete under the glasses.
 
 A kit is a folder with kit.json. Every position is a share of the page, from 0 to 1:
-  page      the finished picture, all parts together
-  photo     the real photo in exactly the same crop
+  photo     the real photo; its size is the page
   backdrop  plain colour behind the first parts, [r, g, b]
-  parts     in the order they arrive: {"name", "shape": [[x, y], ...]}, and if needed
-            "image"  another picture to take it from, such as the head without hair
-            "mask"   a black and white picture instead of a shape
+  parts     in the order they arrive, later ones nearer to the camera. Best, an object with a see-through background:
+            {"name", "image": "x.png", "at": [x, y] of its middle, "width", "turn": degrees}
+            Or a cut from a full picture: {"name", "shape": [[x, y], ...]} or "mask", from "image" or from the kit's "page".
+            And if needed:
+            "depth"  distance from the page in page widths, minus is behind; 0 to .34 for the figure, -1.1 to -.3 for the scene
             "from"   left, right, top or bottom: the side it flies in from
-            "view"   which view the camera goes to when it arrives
-            "scene"  true for the background: it sits behind everything
+            "view"   which view the camera goes to when it arrives: a name, or [x, y, zoom]
+            "scene"  true for the background. Make it a third wider than the page, or its edges show when the camera swings
             "shadow" true for the figure's shadow on the ground: comes with the last part, gone while the parts are apart
-  views     {"face": [x, y, zoom], ...}; "all" is the whole page
+            "glint"  true for glasses: a band of light runs over the dark lenses
+  views     {"face": [x, y, zoom, roll], ...}; "all" is the whole page
   swap_views  which of them the cuts to the photo use, in order; optional
   inset     [x, y, width, tilt] of the small photo print
-  title     {"text", "font", "at": [x, y], "width", "colour": [r, g, b]}, optional.
+  title     {"text", "font", "at": [x, y], "width", "colour": [r, g, b], "depth"}, optional.
             It shows on the whole page; "views": ["face"] adds close-ups that leave room for it
 """
 import json
@@ -29,8 +34,9 @@ import numpy as np
 
 from . import film
 
-FLIGHT = 5          # frames a part is in the air
-WHIP = 5            # frames of a fast camera move
+FLIGHT = 7          # frames from entering the picture to lying still
+SETTLE = 2          # of those, the last slow ones that come after the hit
+WHIP = 6            # frames of a fast camera move, fastest on the hit
 SIDES = {"left": (-1, .1), "right": (1, .1), "top": (.15, -1), "bottom": (-.15, 1)}
 
 
@@ -167,9 +173,12 @@ def plan(kit, song, drop=None, seconds=20., fps=30):
     camera.append([f(last), camera[0][1], "cut"])                    # ends on the framing it began with
 
     n = f(length)
+    shiny = [p for p in parts if p.get("glint")]
+    glints = [land[p["name"]] + 5 for p in shiny if land[p["name"]] >= 0]
+    glints += [c[0] + 3 for c in camera if c[2] == "cut" and c[0] > f(built) and shiny and c[1] == shiny[0].get("view")]
     photo = [p for p in photo if p[1] - p[0] >= 4]
     return {"start": round(start, 4), "fps": fps, "frames": n, "tempo": round(60 / beat, 2), "drop": f(D), "land": land, "camera": camera,
-            "photo": photo, "apart": away, "letters": letters, "blow": [n - 12, n - 4]}
+            "photo": photo, "apart": away, "letters": letters, "glints": glints, "blow": [n - 12, n - 3]}
 
 
 def moments(p):
@@ -179,25 +188,34 @@ def moments(p):
 
 
 # ---------- the parts
-def _read(path):
-    img = cv2.imread(str(path))
+def _read(path, flag=cv2.IMREAD_COLOR):
+    img = cv2.imread(str(path), flag)
     if img is None:
         raise ValueError(f"can't read {path}")
+    if img.ndim == 3 and img.shape[2] == 4:
+        return cv2.cvtColor(img, cv2.COLOR_BGRA2RGBA)
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
-def _piece(rgb, alpha, name, z, side="top"):
-    """Cropped to what it holds, with its own soft shadow."""
+def _piece(rgb, alpha, name, to_page, side="top"):
+    """Cropped to what it holds, with half-size copies for when it is far away. to_page places its pixels on the page."""
     H, W = alpha.shape
     ys, xs = np.where(alpha > .02)
     if not len(ys):
         raise ValueError(f"part '{name}' is empty")
-    pad = W // 40
+    pad = 4
     x0, y0, x1, y1 = max(0, xs.min() - pad), max(0, ys.min() - pad), min(W, xs.max() + pad), min(H, ys.max() + pad)
     a = alpha[y0:y1, x0:x1].astype(np.float32)
     colour = np.dstack([rgb[y0:y1, x0:x1].astype(np.float32) * a[..., None], a])     # already multiplied by its alpha
-    return {"name": name, "z": z, "side": side, "at": (x0, y0), "rgba": colour, "shade": cv2.GaussianBlur(a, (0, 0), W / 110),
-            "mid": (float(xs.mean()), float(ys.mean()))}
+    to_page = np.vstack([to_page, [0, 0, 1]]) @ np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1.]])
+    levels = [colour]
+    while min(levels[-1].shape[:2]) > 24 and len(levels) < 5:
+        levels.append(cv2.resize(levels[-1], None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA))
+    mid = (to_page @ [xs.mean() - x0, ys.mean() - y0, 1])[:2]
+    h, w = a.shape
+    corners = to_page @ np.float64([[0, w, w, 0], [0, 0, h, h], [1, 1, 1, 1]])
+    return {"name": name, "side": side, "levels": levels, "corners": corners[:2].T, "mid": (float(mid[0]), float(mid[1])),
+            "size": float(np.hypot(*np.ptp(corners[:2].T, axis=0)))}
 
 
 def paper(h, w, colour, seed=3):
@@ -266,130 +284,238 @@ def shape(points, h, w):
 
 @lru_cache(maxsize=2)
 def load(folder):
-    """Reads a kit once per process. Later parts lie on top, scene parts behind everything."""
+    """Reads a kit once per process. Later parts lie on top and nearer to the camera, scene parts far behind."""
     folder = Path(folder)
     kit = json.loads((folder / "kit.json").read_text("utf-8"))
-    page = _read(folder / kit["page"])
-    H, W = page.shape[:2]
+    photo = _read(folder / kit["photo"])
+    page = _read(folder / kit["page"]) if kit.get("page") else None
+    H, W = (photo if page is None else page).shape[:2]
     fit = lambda img: img if img.shape[:2] == (H, W) else cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
-    pieces = []
-    for i, p in enumerate(kit["parts"]):
-        src = fit(_read(folder / p["image"])) if p.get("image") else page
-        a = fit(_read(folder / p["mask"]))[..., 0].astype(np.float32) / 255 if p.get("mask") else shape(p["shape"], H, W)
-        a = cv2.GaussianBlur(a, (0, 0), .7)
-        pieces.append(_piece(src, a, p["name"], i - (1000 if p.get("scene") else 0), p.get("from", ("top", "left", "right")[i % 3])) | {"shadow": bool(p.get("shadow"))})
-    title = kit.get("title")
-    signs = []
+    pieces, scene, front = [], [p for p in kit["parts"] if p.get("scene")], [p for p in kit["parts"] if not p.get("scene")]
+    for i, p in enumerate([*scene, *front]):
+        side = p.get("from", ("top", "left", "right")[i % 3])
+        if p.get("at"):                         # an object with its own see-through background
+            src = _read(folder / p["image"], cv2.IMREAD_UNCHANGED)
+            h, w = src.shape[:2]
+            a = src[..., 3].astype(np.float32) / 255 if src.shape[2] == 4 else np.ones((h, w), np.float32)
+            m = cv2.getRotationMatrix2D((w / 2, h / 2), p.get("turn", 0), p["width"] * W / w)
+            m[:, 2] += p["at"][0] * W - w / 2, p["at"][1] * H - h / 2
+            q = _piece(src[..., :3], a, p["name"], m, side)
+        else:
+            src = fit(_read(folder / p["image"])) if p.get("image") else page
+            a = fit(_read(folder / p["mask"]))[..., 0].astype(np.float32) / 255 if p.get("mask") else shape(p["shape"], H, W)
+            q = _piece(src, cv2.GaussianBlur(a, (0, 0), .7), p["name"], np.eye(3)[:2], side)
+        far = -1.1 + .8 * i / max(len(scene) - 1, 1) if p.get("scene") else .34 * (i - len(scene)) / max(len(front) - 1, 1)
+        pieces.append(q | {"shadow": bool(p.get("shadow")), "scene": bool(p.get("scene")), "z": p.get("depth", far), "glint": p.get("glint")})
+    title, signs = kit.get("title"), []
     if title:
         x, y = title["at"][0] * W, title["at"][1] * H
         for i, (rgb, a, dx, dy) in enumerate(letters(title["text"], title.get("font", "poppins"), title["width"], title["colour"], W)):
-            full, fa = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
-            x0, y0 = int(x + dx), int(y + dy)
-            sx, sy = max(0, -x0), max(0, -y0)
-            h, w = min(rgb.shape[0], H - y0) - sy, min(rgb.shape[1], W - x0) - sx
-            full[y0 + sy:y0 + sy + h, x0 + sx:x0 + sx + w] = rgb[sy:sy + h, sx:sx + w]
-            fa[y0 + sy:y0 + sy + h, x0 + sx:x0 + sx + w] = a[sy:sy + h, sx:sx + w]
-            signs.append(_piece(full, fa, f"letter {i}", 2000 + i, "top"))
-    return {"kit": kit, "page": page.astype(np.float32), "photo": fit(_read(folder / kit["photo"])).astype(np.float32),
-            "sheet": paper(H, W, kit["backdrop"]), "pieces": sorted(pieces, key=lambda p: p["z"]), "letters": signs, "size": (W, H)}
+            signs.append(_piece(rgb, a, f"letter {i}", np.float64([[1, 0, x + dx], [0, 1, y + dy]]), ("top", "right")[i % 3 == 2])
+                         | {"shadow": False, "scene": False, "z": title.get("depth", -.12), "glint": None, "side_colour": tuple(np.float32(title["colour"]) * .42)})
+    return {"kit": kit, "photo": fit(photo).astype(np.float32), "backdrop": np.float32(kit["backdrop"]), "pieces": sorted(pieces, key=lambda p: p["z"]),
+            "letters": signs, "size": (W, H)}
 
 
-# ---------- drawing one frame
+# ---------- drawing one frame: flat parts standing at different distances, seen by a real camera
+FAR = 2.2           # how far the camera is from the page, in page widths, when it sees the whole page
+
+
 def _out(u):
     return 1 - (1 - u) ** 3
 
 
+def _swing(u):
+    """Slow, very fast, slow: 0 to 1, fastest in the middle."""
+    u = np.clip(u, 0, 1)
+    return u ** 3 / (u ** 3 + (1 - u) ** 3)
+
+
 def _camera(kit, p, t):
-    """Centre and zoom at time t in frames. Every shot creeps a little; a whip arrives on its own frame."""
+    """x, y, zoom, roll, yaw, pitch at time t in frames. It never rests: every shot drifts sideways round the figure and creeps in or out."""
     views = {"all": [.5, .5, 1.]} | kit["views"]
     keys = p["camera"]
-    i = max(j for j, k in enumerate(keys) if j == 0 or t >= k[0] - (WHIP if k[2] == "whip" else 0))
+    begin = lambda k: k[0] - (WHIP - 2 if k[2] == "whip" else 0)
+    i = max(j for j, k in enumerate(keys) if j == 0 or t >= begin(k))
 
     def shot(j, t):
         a, v, _ = keys[j]
-        x, y, z = views[v]
+        x, y, z, roll = [*(views[v] if isinstance(v, str) else v), 0][:4]
         way = 1 if j % 2 == 0 else -1
-        run = np.clip((t - a) / p["fps"], -.2, 3)
-        return np.array([x, y, z * (1.03 + way * .035 * run + (.0 if way > 0 else .06))])
+        run = np.clip((t - a) / p["fps"], -.3, 4)
+        return np.array([x, y, z * (1.03 + way * .07 * run + (0 if way > 0 else .08)), roll + way * (1.2 - .8 * run), way * (6 - 9 * run), 1.5 * way])
     now = shot(i, t)
     a, _, how = keys[i]
-    if how == "whip" and t < a and i:
-        now = shot(i - 1, t) + (now - shot(i - 1, t)) * _out(np.clip((t - a + WHIP) / WHIP, 0, 1))
-    for a, b in p["apart"]:                     # a step back to see all the parts, then in again with a small punch
-        if a <= t < b + 7:
-            back = _out(np.clip((t - a) / 6, 0, 1)) if t < b - 3 else np.clip((b - t) / 3, 0, 1)
-            now[2] *= 1 - .16 * back + .07 * np.clip(1 - abs(t - b - 1) / 5, 0, 1)
+    if how == "whip" and i and t < a + 2:       # fastest right on the hit
+        now = shot(i - 1, t) + (now - shot(i - 1, t)) * _swing((t - a + WHIP - 2) / WHIP)
+    for a, b in p["apart"]:                     # a step back, a swing round to one side and to the other, then a punch in as it closes
+        if a <= t < b + 9:
+            turns = max(1, round((b - a) / 14))
+            u = np.clip((t - a) / (b - a), 0, 1) * turns
+            side = -1 if int(u) % 2 else 1
+            here = side * (2 * _out(min((u % 1) * 2.4, 1)) - 1) if u >= 1 else _out(min(u * 2.4, 1))
+            open_ = np.clip((b - t) / 4, 0, 1) if t > b - 4 else _out(np.clip((t - a) / 8, 0, 1))
+            now[4] = now[4] * (1 - open_) + 15 * here * open_
+            now[5] += 4 * open_
+            now[2] *= (1 - .17 * open_) * (1 + .20 * np.exp(-((t - b) / 2.2) ** 2))
     a, b = p["blow"]
     if t >= a:                                  # back to where the clip begins
-        first = shot(0, 0)
-        now = now + (first - now) * _out(np.clip((t - a) / (b - a), 0, 1))
+        now = now + (shot(0, 0) - now) * _swing((t - a) / (b - a))
     return now
 
 
-def _matrix(cam, W, H, w, h):
+def _hold(cam, W, H, w, h):
+    """The middle of the picture in page pixels: at the edges the photo has nothing to show, so the camera stops there."""
     s = w / W * cam[2]
     half_x, half_y = w / s / 2, h / s / 2
     x = np.clip(cam[0] * W, half_x, W - half_x) if 2 * half_x <= W else W / 2
     y = np.clip(cam[1] * H, half_y, H - half_y) if 2 * half_y <= H else H / 2
-    return np.float32([[s, 0, w / 2 - x * s], [0, s, h / 2 - y * s]])
+    return x, y, s
+
+
+def _flat(cam, W, H, w, h):
+    """The photo is flat, so it only gets the camera's place, zoom and roll."""
+    x, y, s = _hold(cam, W, H, w, h)
+    r = np.vstack([cv2.getRotationMatrix2D((x, y), 0, s), [0, 0, 1]])
+    r[:2, 2] += w / 2 - x, h / 2 - y
+    return r[:2].astype(np.float32)
+
+
+def _turn(x, y, z):
+    x, y, z = np.radians([x, y, z])
+    a = np.array([[1, 0, 0], [0, np.cos(x), -np.sin(x)], [0, np.sin(x), np.cos(x)]])
+    b = np.array([[np.cos(y), 0, np.sin(y)], [0, 1, 0], [-np.sin(y), 0, np.cos(y)]])
+    c = np.array([[np.cos(z), -np.sin(z), 0], [np.sin(z), np.cos(z), 0], [0, 0, 1]])
+    return c @ b @ a
+
+
+def _lens(cam, W, H, w, h):
+    """Turns points in page widths into screen pixels. Half of a zoom is the camera walking in, so near parts grow faster than far ones."""
+    x, y, _ = _hold(cam, W, H, w, h)
+    walk = cam[2] ** .5
+    d, f = FAR / walk, FAR * w * cam[2] / walk
+    look, at = _turn(cam[5], cam[4], cam[3]), np.array([(x - W / 2) / W, (y - H / 2) / W, 0])
+
+    def see(points):
+        q = (points - at) @ look.T
+        deep = np.maximum(d - q[:, 2], .05)
+        return np.stack([w / 2 + f * q[:, 0] / deep, h / 2 + f * q[:, 1] / deep], 1)
+    return see
+
+
+def _fly(piece, left):
+    """left: frames until it lies still. It comes from nearer than its place, tumbling, on a curve; small parts turn over, big ones only lean."""
+    seed = sum(map(ord, piece["name"]))
+    dx, dy = SIDES[piece["side"]]
+    u = left / FLIGHT
+    small = np.clip(1.25 - piece["size"] / 1100, .18, 1)
+    a, b = u ** 1.7, u ** 2.4                   # sideways and downward are not in step, so the path bends
+    if abs(dx) > abs(dy):
+        a, b = b, a
+    way = 1 if seed % 2 else -1
+    return dx * .85 * b, dy * .85 * a + .10 * dx * way * np.sin(np.pi * min(u, 1)), .45 * a, np.array([150 * (dy != 0) * way, 110 * way, 70 * -way]) * small * a
 
 
 def _move(piece, p, t, W, H, landed, first):
-    """How far a part is from its place (x, y, turn) and how high it floats. None while it isn't in the picture."""
+    """How far a part is from its place: x, y, z in page widths, and its turns in degrees. None while it isn't in the picture."""
     seed = sum(map(ord, piece["name"]))
-    dx, dy = SIDES[piece["side"]]
-    if piece.get("shadow") and (t < landed or t >= p["blow"][0] or any(a <= t < b for a, b in p["apart"])):
+    still = (0., 0., 0., np.zeros(3))
+    if piece["shadow"] and (t < landed or t >= p["blow"][0] or any(a <= t < b for a, b in p["apart"])):
         return None
+    vx, vy = (piece["mid"][0] - W / 2) / W, (piece["mid"][1] - H * .5) / W
     a, b = p["blow"]
     if t >= a and not first:
-        u = np.clip((t - a) / (b - a), 0, 1) ** 1.6
+        late = 3 if piece["scene"] else 0       # the figure bursts first, the scene falls away behind it
+        u = np.clip((t - a - late) / (b - a - late), 0, 1) ** 1.5
         if u >= 1:
             return None
-        vx, vy = piece["mid"][0] - W / 2, piece["mid"][1] - H * .45
-        r = np.hypot(vx, vy) + 1
-        return vx / r * 1.7 * W * u, vy / r * 1.5 * H * u, (40 if seed % 2 else -40) * u, 1.
-    left = landed - t
+        if piece["scene"]:
+            return 0., 2.6 * u * (1 if vy > -.2 else -1), 0., np.zeros(3)
+        r = np.hypot(vx, vy) + .05
+        return vx / r * 1.9 * u, vy / r * 1.9 * u, 1.1 * u, np.array([90, -120, 60]) * (1 if seed % 2 else -1) * u
+    left = landed + SETTLE - t
     if left > FLIGHT:
         return None
     if left > 0:
-        u = (left / FLIGHT) ** 1.5              # fast in, then dead stop
-        return dx * .8 * W * u, dy * .55 * H * u, (28 if seed % 2 else -28) * u, u
+        return _fly(piece, left)
     for a, b in p["apart"]:
-        if a <= t < b:
-            u = _out(np.clip((t - a) / 7, 0, 1)) * (1 + .35 * (t - a) / max(b - a, 1))
-            u *= np.clip((b - t) / 3, 0, 1) ** .7
-            k = .35 if piece["z"] < -500 else 1.
-            vx, vy = piece["mid"][0] - W / 2, piece["mid"][1] - H * .55
-            return vx * .5 * u * k, vy * .32 * u * k, ((seed * 7) % 17 - 8) * u * k, .8 * u
-    return 0., 0., 0., 0.
+        if a <= t < b + 1:
+            late = seed % 3 * .7
+            u = _out(np.clip((t - a - late) / 9, 0, 1)) * (1 + .25 * (t - a) / max(b - a, 1)) * np.clip((b + 1 - late - t) / 4, 0, 1) ** 1.6
+            if piece["scene"]:
+                return 0., 0., piece["z"] * .25 * u, np.zeros(3)
+            return vx * .10 * u, vy * .10 * u, piece["z"] * .9 * u, np.array([seed % 7 - 3, seed % 11 - 5, seed % 5 - 2]) * 1.6 * u
+    return still
 
 
-def _lay(img, piece, cam, move):
-    x, y, turn, lift = move
+def _corners(piece, move, W, H, back=0.):
+    """The four corners in page widths. Every depth is scaled so that from straight ahead the parts still make the page."""
+    x, y, z, turns = move
+    k = (FAR - piece["z"]) / FAR
+    c = (piece["corners"] - (W / 2, H / 2)) / W * k
+    m = (np.array(piece["mid"]) - (W / 2, H / 2)) / W * k
+    q = np.column_stack([c - m, np.full(4, -back)]) @ _turn(*turns).T
+    return q + (m[0] + x, m[1] + y, piece["z"] + z)
+
+
+def _warp(img, spots, tex, light=1., only=None, shade=None):
+    """Lays a texture into four spots on the screen."""
     h, w = img.shape[:2]
-    px, py = piece["mid"]
-    r = cv2.getRotationMatrix2D((px - piece["at"][0], py - piece["at"][1]), turn, 1 + .10 * lift)
-    m = np.vstack([r, [0, 0, 1]]).astype(np.float32)
-    m[0, 2] += piece["at"][0] + x
-    m[1, 2] += piece["at"][1] + y
-    m = cam @ m
-    ph, pw = piece["shade"].shape
-    c = m @ np.float32([[0, pw, pw, 0], [0, 0, ph, ph], [1, 1, 1, 1]])
-    drop = (3 + 26 * lift) * cam[0, 0] * piece["scale"]
-    x0, y0 = max(0, int(c[0].min())), max(0, int(c[1].min()))
-    x1, y1 = min(w, int(c[0].max() + drop) + 2), min(h, int(c[1].max() + drop) + 2)
-    if x1 <= x0 or y1 <= y0:
-        return
-    m[0, 2] -= x0
-    m[1, 2] -= y0
-    size, area = (x1 - x0, y1 - y0), img[y0:y1, x0:x1]
-    if piece["z"] > -500:
-        s = m.copy()
-        s[:, 2] += drop * .5, drop
-        area *= 1 - (.30 + .1 * lift) * cv2.warpAffine(piece["shade"], s, size, flags=cv2.INTER_LINEAR)[..., None]
-    q = cv2.warpAffine(piece["rgba"], m, size, flags=cv2.INTER_LINEAR)
+    x0, y0 = max(0, int(np.floor(spots[:, 0].min()))), max(0, int(np.floor(spots[:, 1].min())))
+    x1, y1 = min(w, int(np.ceil(spots[:, 0].max())) + 1), min(h, int(np.ceil(spots[:, 1].max())) + 1)
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return None
+    th, tw = tex.shape[:2]
+    m = cv2.getPerspectiveTransform(np.float32([[0, 0], [tw, 0], [tw, th], [0, th]]), np.float32(spots - (x0, y0)))
+    q = cv2.warpPerspective(tex, m, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+    area = img[y0:y1, x0:x1]
+    if shade is not None:
+        area *= 1 - (q[..., 3] * shade * only[y0:y1, x0:x1])[..., None]
+        return None
     area *= 1 - q[..., 3:]
-    area += q[..., :3]
+    area += q[..., :3] * light
+    return (slice(y0, y1), slice(x0, x1)), q[..., 3]
+
+
+def _lay(img, seen, piece, move, see, W, H, t, plan):
+    spots = see(_corners(piece, move, W, H))
+    long = max(np.linalg.norm(spots[1] - spots[0]), np.linalg.norm(spots[2] - spots[1]))
+    if long < 1:
+        return
+    tex = piece["levels"][0]
+    i = int(np.clip(np.floor(np.log2(max(tex.shape[:2]) / long + 1e-6)), 0, len(piece["levels"]) - 1))
+    tex = piece["levels"][i]
+    lift, tilt = max(move[2], 0), np.radians(move[3])
+    if not piece["scene"] and seen is not None:                 # its shadow falls on the parts behind it, never on the empty backdrop
+        far = (.012 + .10 * min(lift, .5)) * img.shape[1]
+        small = piece["levels"][min(i + 2, len(piece["levels"]) - 1)]
+        blur = cv2.GaussianBlur(cv2.copyMakeBorder(small[..., 3], 12, 12, 12, 12, cv2.BORDER_CONSTANT), (0, 0), 2.2 + 3 * min(lift, .5))
+        grow = 12 / np.array(small.shape[1::-1])
+        a, b = spots[1] - spots[0], spots[3] - spots[0]
+        wide = np.array([spots[0] - a * grow[0] - b * grow[1], spots[1] + a * grow[0] - b * grow[1], spots[2] + a * grow[0] + b * grow[1], spots[3] - a * grow[0] + b * grow[1]])
+        _warp(img, wide + (far * .6, far), np.dstack([blur] * 4), only=seen, shade=.42)
+    edge = piece.get("side_colour")
+    thick = .030 if edge else .008
+    if edge or tilt.any():                                      # the card's edge shows when it isn't facing us
+        side = np.dstack([tex[..., 3:] * (np.float32(edge) if edge else np.float32([1, 1, 1]) * 0), tex[..., 3]]) if edge else tex * np.float32([.55, .55, .55, 1])
+        for back in np.linspace(thick, thick / 4, 6 if edge else 3):
+            _warp(img, see(_corners(piece, move, W, H, back)), side)
+    facing = np.cos(tilt[0]) * np.cos(tilt[1])
+    light = .72 + .28 * abs(facing) if facing > 0 else .5
+    if piece["glint"]:                                          # a band of light runs across, for example over lenses
+        for g in plan.get("glints", []):
+            if 0 <= t - g < 9:
+                th, tw = tex.shape[:2]
+                yy, xx = np.mgrid[0:th, 0:tw].astype(np.float32)
+                at = (t - g) / 9 * 1.5 - .25
+                band = np.clip(1 - np.abs((xx + .5 * yy) / (tw + .5 * th) - at) / .055, 0, 1) ** .6 * tex[..., 3]
+                dark = np.clip(1.6 - tex[..., :3].mean(2) / 70, 0, 1)   # lenses are dark, frames aren't
+                tex = tex.copy()
+                tex[..., :3] += ((250 - tex[..., :3]) * (band * dark * .85)[..., None])
+    done = _warp(img, spots, tex, light)
+    if done and seen is not None and not piece["scene"]:
+        where, a = done
+        np.maximum(seen[where], a, out=seen[where])
 
 
 def _print(img, photo, box, border, tilt):
@@ -417,23 +543,21 @@ def _print(img, photo, box, border, tilt):
 
 def _draw(k, p, t, w, h):
     kit, (W, H) = k["kit"], k["size"]
-    cam = _matrix(_camera(kit, p, t), W, H, w, h)
-    still = cam.copy()
-    img = cv2.warpAffine(k["sheet"], still, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-    first = kit["parts"][0]["name"]
-    todo = [(q, _move(q, p, t, W, H, p["land"][q["name"]], q["name"] == first)) for q in k["pieces"]]
-    if all(m == (0., 0., 0., 0.) for _, m in todo):     # everything in place: the untouched picture itself
-        img = cv2.warpAffine(k["page"], still, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-    else:
-        for q, m in todo:
-            if m is not None:
-                _lay(img, q | {"scale": W / 720}, cam, m)
+    cam = _camera(kit, p, t)
+    see = _lens(cam, W, H, w, h)
+    img = np.empty((h, w, 3), np.float32)
+    img[:] = k["backdrop"]
+    img += np.linspace(5, -9, h, dtype=np.float32)[:, None, None]
+    seen, first = np.zeros((h, w), np.float32), kit["parts"][0]["name"]
+    view = max((c for c in p["camera"] if c[0] <= t), key=lambda c: c[0], default=p["camera"][0])[1]
+    room = view in ["all", *(kit.get("title") or {}).get("views", [])]
+    title = [(q, _move(q, p, t, W, H, land, False)) for q, land in zip(k["letters"] if room else [], p["letters"])]
+    title = [(q, m) for q, m in title if m is not None]
 
     # the real photo
     full, edge = None, None
     ix, iy, iw, tilt = kit.get("inset", [.70, .03, .24, 3])
     ix, iy, iw = ix * w, iy * h, iw * w
-    tilt = tilt + 1.2 * np.sin(2 * np.pi * 3 * t / p["frames"])
     box, border = (ix, iy, iw), w / 130
     for a, b, come, go in p["photo"]:
         lead = 6
@@ -449,8 +573,13 @@ def _draw(k, p, t, w, h):
             edge = ((t - b + 3) / 6, -1)
         elif a <= t < b:
             full = True
+    if not full:
+        todo = [(q, _move(q, p, t, W, H, p["land"][q["name"]], q["name"] == first)) for q in k["pieces"]]
+        for q, m in todo:
+            if m is not None:
+                _lay(img, seen, q, m, see, W, H, t, p)
     if full or edge:
-        real = cv2.warpAffine(k["photo"], still, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        real = cv2.warpAffine(k["photo"], _flat(cam, W, H, w, h), (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
         if full:
             img = real
         else:                                   # a leaning white line drags the other picture in
@@ -459,37 +588,42 @@ def _draw(k, p, t, w, h):
             img = real * m + img * (1 - m) if edge[1] > 0 else img * m + real * (1 - m)
             line = np.clip(w / 300 + 1 - np.abs(at), 0, 1)[..., None].astype(np.float32)
             img = img * (1 - line) + 250 * line
-    page, view = _matrix([.5, .5, 1.], W, H, w, h), max((c for c in p["camera"] if c[0] <= t), key=lambda c: c[0], default=p["camera"][0])[1]
-    room = view in ["all", *(kit.get("title") or {}).get("views", [])]
-    for q, land in zip(k["letters"] if room else [], p["letters"]):     # the title stays put while the pictures swap
-        m = _move(q, p, t, W, H, land, False)
-        if m is not None:
-            _lay(img, q | {"scale": W / 720}, page, m)
+    for q, m in title:                          # the title stands in front while the pictures swap behind it
+        _lay(img, None, q, m, see, W, H, t, p)
     if not full:
         _print(img, k["photo"], box, border, tilt)
     return img
 
 
-def _busy(p, t):
-    """Is anything moving fast around this frame? Then it needs motion blur."""
-    near = lambda x, before, after: x - before <= t <= x + after
-    return (any(near(x, FLIGHT + 1, 0) for x in [*p["land"].values(), *p["letters"]])
-            or any(near(c[0], WHIP + 1, 0) for c in p["camera"] if c[2] == "whip")
-            or any(near(a, 0, 7) or near(b, 4, 2) for a, b in p["apart"]) or t >= p["blow"][0]
-            or any((q[2] == "grow" and near(q[0], 7, 0)) or (q[3] == "shrink" and near(q[1], 0, 6)) for q in p["photo"]))
+def _samples(k, p, n, stop, w, h):
+    """How many moments a frame needs: one for every few pixels that the fastest thing in it travels."""
+    (W, H), far = k["size"], 0.
+    a, b = (_lens(_camera(k["kit"], p, t), W, H, w, h) for t in (n, n + stop))
+    first = k["kit"]["parts"][0]["name"]
+    for q in [*k["pieces"], *k["letters"]]:
+        land = p["land"].get(q["name"], -99)
+        x, y = (_move(q, p, t, W, H, land, q["name"] == first) for t in (n, n + stop))
+        if q["name"].startswith("letter ") and q["name"] not in p["land"]:
+            land = p["letters"][int(q["name"].split()[1])]
+            x, y = (_move(q, p, t, W, H, land, False) for t in (n, n + stop))
+        if x is not None and y is not None:
+            far = max(far, np.abs(np.clip(a(_corners(q, x, W, H)), -w, 2 * w) - np.clip(b(_corners(q, y, W, H)), -w, 2 * w)).max())
+    if any((q[2] == "grow" and -7 <= n - q[0] <= 0) or (q[3] == "shrink" and 0 <= n - q[1] <= 6) for q in p["photo"]):
+        far = max(far, 90)
+    return int(np.clip(far / 5, 1, 28))
 
 
 def frame(folder, p, n, w=1080, h=1920):
-    """One finished frame. Fast moves are the average of 24 moments, as a real shutter would see them."""
+    """One finished frame. Fast moves are the average of many moments, as a real shutter would see them."""
     k = load(str(folder))
-    if _busy(p, n):
-        # never look across a cut: the frame a hit lands on stays sharp
-        jumps = [c[0] for c in p["camera"] if c[2] == "cut"] + [x for q in p["photo"] for x in q[:2]] + list(p["land"].values()) + p["letters"]
-        stop = min([1.] + [j - n for j in jumps if 0 < j - n < 1])
-        img = np.mean([_draw(k, p, n + stop * .8 * i / 24, w, h) for i in range(24)], 0)
-    else:
-        img = _draw(k, p, n, w, h)
-    return film.grain(np.clip(img, 0, 255), n, 2.5)
+    # never look across a cut
+    jumps = [c[0] for c in p["camera"] if c[2] == "cut"] + [x for q in p["photo"] for x in q[:2]]
+    stop = min([1.] + [j - n for j in jumps if 0 < j - n < 1]) * .6
+    count = _samples(k, p, n, stop, w, h)
+    img = _draw(k, p, n, w, h)
+    for i in range(1, count):
+        img += _draw(k, p, n + stop * i / count, w, h)
+    return film.grain(np.clip(img / count, 0, 255), n, 2.5)
 
 
 class Shot:
@@ -503,24 +637,25 @@ class Shot:
 
 
 def check(folder, sheet=None):
-    """Looks for what would show as a mistake: page that no part covers would pop in when the last part lands."""
+    """Looks for what would show as a mistake: holes in the finished picture, seen from straight ahead."""
     k = load(str(folder))
     W, H = k["size"]
-    covered = np.zeros((H, W), np.float32)
+    w, h = 540, 540 * H // W // 2 * 2
+    still = {"frames": 100, "fps": 30, "land": {q["name"]: -99 for q in k["pieces"]}, "letters": [-99] * len(k["letters"]),
+             "camera": [[0, "all", "cut"]], "photo": [], "apart": [[40, 70]], "blow": [98, 99], "glints": []}
+    see, img, covered = _lens(np.array([.5, .5, 1., 0, 0, 0]), W, H, w, h), np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32)
+    img[:] = 255, 0, 200
     for q in k["pieces"]:
-        x, y = q["at"]
-        a = q["rgba"][..., 3]
-        spot = covered[y:y + a.shape[0], x:x + a.shape[1]]
-        np.maximum(spot, a, out=spot)
-    out = {"size": [W, H], "parts": len(k["pieces"]), "uncovered": round(float((covered < .5).mean()), 4), "problems": []}
+        if q["shadow"]:
+            continue
+        done = _warp(img, see(_corners(q, (0., 0., 0., np.zeros(3)), W, H)), q["levels"][0])
+        if done:
+            np.maximum(covered[done[0]], done[1], out=covered[done[0]])
+    out = {"size": [W, H], "parts": len(k["pieces"]), "uncovered": round(float((covered[2:-2, 2:-2] < .5).mean()), 4), "problems": []}
     if out["uncovered"] > .005:
-        out["problems"].append(f"{out['uncovered']:.1%} of the page belongs to no part (pink on the sheet): it will pop in")
+        out["problems"].append(f"{out['uncovered']:.1%} of the page belongs to no part (pink on the sheet): the backdrop shows through")
     if len(k["pieces"]) < 12:
         out["problems"].append("fewer than 12 parts: too little to build, cut hair, clothes and jewellery finer")
     if sheet:
-        apart = {"frames": 100, "fps": 30, "land": {q["name"]: -99 for q in k["pieces"]}, "letters": [-99] * len(k["letters"]),
-                 "camera": [[0, "all", "cut"]], "photo": [], "apart": [[0, 30]], "blow": [98, 99]}
-        w, h = 540, 540 * H // W // 2 * 2
-        hole = k["page"] * covered[..., None] + np.float32([255, 0, 200]) * (1 - covered[..., None])
-        film.save_sheet([cv2.resize(x, (w, h), interpolation=cv2.INTER_AREA) for x in (k["photo"], hole)] + [_draw(k, apart, 20, w, h)], sheet, 3)
+        film.save_sheet([cv2.resize(k["photo"], (w, h), interpolation=cv2.INTER_AREA), img, _draw(k, still, 20, w, h), _draw(k, still, 52, w, h), _draw(k, still, 66, w, h)], sheet, 5)
     return out
